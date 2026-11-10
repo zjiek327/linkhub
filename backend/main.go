@@ -207,6 +207,7 @@ func main() {
 	}
 
 	if cl != nil {
+		cl.SetAutoJoin(cfg.ClusterAutoJoin)
 		r.Get("/ws/cluster/relay/{session_id}", clusterRelay.PeerRelay)
 		go cl.DirectPeersLoop(cfg.ClusterPeers)
 		if cfg.DiscoveryPort > 0 {

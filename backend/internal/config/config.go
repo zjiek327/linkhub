@@ -19,6 +19,7 @@ type Config struct {
 	ClusterPeers  []string
 	// ClusterSeeds 静态种子节点（跨网段发现用，UDP 单播，IP/host 可带 :port）
 	ClusterSeeds  []string
+	ClusterAutoJoin bool // 发现同集群节点后自动握手加入（默认开；LINKHUB_CLUSTER_AUTOJOIN=false 关闭）
 	ClusterEnabled bool
 	DiscoveryPort int
 	DesktopPort   int // 节点桌面共享：本机 VNC 服务端端口（RFB）
@@ -70,6 +71,7 @@ func Load() *Config {
 		AdvertiseAddr: envOr("LINKHUB_ADVERTISE_ADDR", ""),
 		ClusterPeers:  peers,
 		ClusterSeeds:  seeds,
+		ClusterAutoJoin: os.Getenv("LINKHUB_CLUSTER_AUTOJOIN") != "false",
 		ClusterEnabled: envOr("LINKHUB_CLUSTER_ENABLED", "false") == "true",
 		DiscoveryPort: discPort,
 		DesktopPort:   deskPort,

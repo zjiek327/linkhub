@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"time"
@@ -30,6 +31,9 @@ type Cluster struct {
 	desktopPort int                          // 本机 VNC 端口（桌面共享能力探测用）
 	peers    map[string]*Node
 	pending  map[string]Pending                 // UDP 发现的待加入节点
+	autoJoin bool                              // 发现后自动握手加入（SetAutoJoin 设置，默认开）
+	ajMu     sync.Mutex                        // 自动加入冷却表的锁
+	ajTried  map[string]time.Time              // 地址→上次自动加入尝试时间（失败冷却，防 3s 卡片刷屏）
 	known    map[string]KnownNode               // gossip 学到的间接节点（跨网段经 via 中转）
 	seedNodes []models.Node                     // 上次运行遗留的节点（启动即展示，重连后转在线）
 	remoteDir map[string]map[int64]RemoteDevice // nodeID → deviceID → 远程设备缓存
@@ -41,7 +45,7 @@ type Cluster struct {
 func NewCluster(st *store.Store, selfID, selfName, address, token string) *Cluster {
 	c := &Cluster{
 		selfID: selfID, selfName: selfName, address: address, token: token,
-		peers: map[string]*Node{}, pending: map[string]Pending{},
+		peers: map[string]*Node{}, pending: map[string]Pending{}, ajTried: map[string]time.Time{}, autoJoin: true,
 		known: map[string]KnownNode{}, remoteDir: map[string]map[int64]RemoteDevice{},
 		store: st,
 		client: &http.Client{Timeout: 6 * time.Second},
@@ -474,6 +478,7 @@ func (c *Cluster) BeaconLoop(port int, broadcasts func() []string, seeds []strin
 	card, _ := json.Marshal(map[string]string{
 		"v": "1", "node_id": c.selfID, "name": c.selfName, "address": c.address,
 		"dport": strconv.Itoa(port), // 对端回包用：发送源端口是临时端口，无法作为回包目标
+		"hport": httpPortOf(c.address), // 对端自动加入用：HTTP 服务端口（多网段时用源 IP 组装候选地址）
 	})
 	// 发送：广播 + 种子单播
 	go func() {
@@ -510,6 +515,7 @@ func (c *Cluster) BeaconLoop(port int, broadcasts func() []string, seeds []strin
 			Name    string `json:"name"`
 			Address string `json:"address"`
 			Dport   string `json:"dport"`
+			Hport   string `json:"hport"`
 		}
 		if json.Unmarshal(buf[:n], &card) != nil || card.NodeID == c.selfID {
 			continue
@@ -522,16 +528,74 @@ func (c *Cluster) BeaconLoop(port int, broadcasts func() []string, seeds []strin
 					"node_id": card.NodeID, "name": card.Name, "address": card.Address,
 				})
 			}
-			// 单播回包：跨网段时广播不可达，让对端也能发现我（回包走单播，无广播风暴）
+			// 单播回包：跨网段时广播不可达，让对端也能发现我（回包走单播，无广播风暴）。
+			// 回包同样带 dport/hport，保证链路后续轮次双方字段齐全
 			reply, _ := json.Marshal(map[string]string{
 				"v": "1", "node_id": c.selfID, "name": c.selfName, "address": c.address,
+				"dport": strconv.Itoa(port), "hport": httpPortOf(c.address),
 			})
 			dport, err := strconv.Atoi(card.Dport)
 			if err != nil || dport <= 0 {
 				dport = port
 			}
 			go c.beaconSendCard(dport, src.IP.String(), reply)
+			// 自动加入：发现即握手入群（令牌不符会失败并进冷却，仍留在待批准列表可手动加）。
+			// 候选地址 = 广告地址 + 实际收到卡片的源 IP 组装地址（跨网段 ACL 场景的关键兜底）
+			c.maybeAutoJoin(card.Address, src.IP.String(), card.Hport)
 		}
+	}
+}
+
+// SetAutoJoin 开关"发现即加入"：收到未知节点卡片后自动握手入群（默认开）。
+// 安全性由握手令牌保证：令牌不符的节点 Join 返回 403，自动加入自然失败——
+// 不会误入他人集群；只想手动批准的集群设 LINKHUB_CLUSTER_AUTOJOIN=false
+func (c *Cluster) SetAutoJoin(on bool) { c.autoJoin = on }
+
+// httpPortOf 从广告地址提取 HTTP 服务端口（卡片 hport 字段；解析失败兜底 8000）
+func httpPortOf(address string) string {
+	if u, err := url.Parse(address); err == nil && u.Host != "" {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if u.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return "8000"
+}
+
+// maybeAutoJoin 发现新节点后的自动加入（每个候选地址独立失败冷却 3 分钟，
+// 避免对端没起服务/令牌不符时每 3s 一张卡片刷握手和日志）。
+// advertised 解析不通时（双网卡广告地址落在对端被 ACL 拦截的网段），
+// 用实际收到 UDP 卡片的源 IP + hport 组装候选地址再试——跨网段组网的关键兜底
+func (c *Cluster) maybeAutoJoin(advertised, observedIP, hport string) {
+	if !c.autoJoin || advertised == "" {
+		return
+	}
+	candidates := []string{advertised}
+	if observedIP != "" && hport != "" && net.ParseIP(observedIP) != nil {
+		observed := "http://" + net.JoinHostPort(observedIP, hport)
+		if observed != advertised {
+			candidates = append(candidates, observed)
+		}
+	}
+	for _, addr := range candidates {
+		c.ajMu.Lock()
+		if last, ok := c.ajTried[addr]; ok && time.Since(last) < 3*time.Minute {
+			c.ajMu.Unlock()
+			continue
+		}
+		c.ajTried[addr] = time.Now()
+		c.ajMu.Unlock()
+		go func(addr string) {
+			n, err := c.Join(addr)
+			if err != nil {
+				log.Printf("[cluster] 自动加入 %s 失败: %v", addr, err)
+				return
+			}
+			log.Printf("[cluster] 已自动加入发现的节点 %s (%s)", n.Name, n.Address)
+		}(addr)
 	}
 }
 
