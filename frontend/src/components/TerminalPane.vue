@@ -561,10 +561,13 @@ function initTerm() {
       term.options.theme = terminalThemeOf()
       fit?.fit()
     }, { deep: true })
-    // xterm 对设备查询（ESC[6n 等）的自动应答（CPR `ESC[行;列R`、DA `ESC[?..c`）也走 onData，
-    // 不过滤会注入串口 shell 被当命令执行（command not found: [60;2R），ESC[ 还会让行编辑
-    // 进入转义解析态吞掉后续按键（表现为有时无法输入）。用户键入不会产生这种序列，安全过滤。
-    const AUTO_REPLY = /\x1b\[\d+;\d+R|\x1b\[\?[\d;]*c/g
+    // xterm 对设备终端查询的自动应答（CPR/DA/DSR/DECRPM/XTWINOPS）也走 onData，
+    // 不过滤会注入串口 shell 被当命令执行（command not found: [60;2R），ESC[ 还让行编辑
+    // 进入转义解析态吞掉后续按键（症状：密码输入后键盘假死/无法输入）。
+    // 覆盖 xterm.js 5.5.0 CoreService 全部 CSI 形应答：ESC[行;列R、ESC[?..c、ESC[>..c、
+    // ESC[0n（DSR-OK）、ESC[?Pp;Pv$y（DECRPM）、ESC[4;h;wt / ESC[6;r;ct（窗口尺寸报告）。
+    // 用户键入不会产生这些序列（Alt 组合只发 ESC+单字符），安全过滤。
+    const AUTO_REPLY = /\x1b\[\d+;\d+R|\x1b\[\?[\d;]*c|\x1b\[>\d+;\d+;\d+c|\x1b\[\d+n|\x1b\[\??\d+;\d+\$y|\x1b\[[46];\d+;\d+t/g
     term.onData(d => {
       const out = d.replace(AUTO_REPLY, '')
       if (out && ws?.readyState === WebSocket.OPEN) ws.send(encoder.encode(out))
