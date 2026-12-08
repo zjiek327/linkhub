@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>G2G 延迟测量秒表</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#0f0;
+    font-family:"Segoe UI",Consolas,monospace;overflow:hidden;user-select:none}
+  #wrap{height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2vmin;cursor:pointer}
+  #t{font-size:24vmin;font-weight:700;letter-spacing:1vmin;font-variant-numeric:tabular-nums}
+  #ms{font-size:14vmin;font-weight:700;color:#ff0;font-variant-numeric:tabular-nums}
+  #hint{font-size:3vmin;color:#888}
+  .run #hint{color:#555}
+</style>
+</head>
+<body>
+<div id="wrap" onclick="toggle()">
+  <div id="t">00:00:00</div>
+  <div id="ms">.000</div>
+  <div id="hint">点击开始 / 停止（全屏请按 F11）</div>
+</div>
+<script>
+let start=null,raf=null;
+function fmt(){
+  const el=performance.now()-start;
+  const ms=Math.floor(el%1000),s=Math.floor(el/1000);
+  const p=(n,l)=>String(n).padStart(l,'0');
+  document.getElementById('t').textContent=
+    `${p(Math.floor(s/3600)%24,2)}:${p(Math.floor(s/60)%60,2)}:${p(s%60,2)}`;
+  document.getElementById('ms').textContent='.'+p(ms,3);
+  raf=requestAnimationFrame(fmt);
+}
+function toggle(){
+  if(start===null){start=performance.now();document.getElementById('wrap').className='run';fmt();}
+  else{cancelAnimationFrame(raf);start=null;document.getElementById('wrap').className='';}
+}
+document.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter')toggle();});
+</script>
+</body>
+</html>
