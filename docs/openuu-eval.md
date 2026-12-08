@@ -1,5 +1,10 @@
 # OpenUU 对比实测方案（路线 A 决策门）
 
+> **【已归档 2026-12-08】决策已定：不整合 OpenUU**——Windows 侧只装 linkhub 一个东西，
+> OpenUU 降级为设计参考。其关键设计已纯自研吸收进 Go 代码：P0 内置服务模式（SYSTEM 自启动+
+> 会话 agent 跟随输入桌面）、P1 DXGI Desktop Duplication 采集、P2 服务端拥塞丢帧、P3 IME 直提交。
+> 本文档仅存档备查，不再执行。
+>
 > 目的：在 LAPTOP（10.110.50.3，Windows，2K+ 屏）上实测 OpenUU v0.9.0 与 linkhub 内置远程桌面（main 分支，≥ bf23386），用数据决定：
 > **路线 A**（linkhub 编排 + OpenUU 引擎整合）还是**只吸收传输层设计**（保持全自研）。
 >

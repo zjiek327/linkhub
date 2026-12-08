@@ -31,9 +31,11 @@
 - 📦 **模板库**：内置树莓派 4B/5、香蕉派 BPI-M4、香橙派 5、ESP32、Arduino Uno，一键套用
 - 🔌 **五类连接器**：串口/USB、**SSH**、**Telnet**、**BLE 蓝牙**（含扫描发现）、**MQTT**——插件体系，新协议一个文件
 - 🖥️ **Web 终端**：xterm.js 全双工终端、断线重连、密码遮蔽、tmux 尺寸适配、日志回放导出
-- 🖥️ **远程桌面**：内置采集（Windows Magnification/GDI + X11）零依赖共享桌面，块差分 JPEG
-  流 + 鼠标键盘注入 + 剪贴板同步（文本/文件）；VNC 模式兼容存量 x11vnc/TightVNC；
-  锁屏密码页可远程解锁（Windows 需 SYSTEM 计划任务部署，见 `scripts/windows-linkhub-system.xml`）
+- 🖥️ **远程桌面**：内置采集（Windows DXGI Desktop Duplication→Magnification→GDI 三级回退
+  + X11）零依赖共享桌面，块差分 JPEG 流 + 鼠标键盘注入 + 剪贴板同步（文本/文件）+
+  本机输入法中文直提交（KEYEVENTF_UNICODE）+ 拥塞感知丢帧；VNC 模式兼容存量 x11vnc/TightVNC；
+  **内置 Windows 服务模式**（`linkhub.exe service install`，SYSTEM 自启动 + 会话 agent 跟随
+  输入桌面）——锁屏/登录前密码页可远程解锁，注销/切换会话自动迁移（`scripts/start-system.bat` 一键部署）
 - 👥 **多人协作终端**：主控/旁观模式，申请输入 + 主控弹窗授权，非模态不打断
 - 🔐 **认证与 RBAC**：JWT 登录、admin/operator/viewer 三角色、审计日志、凭证保险库（AES-GCM）
 - ⏰ **自动化**：多步骤脚本编排（playbook，跨节点串/并行）+ 定时任务（巡检采集，带历史）
