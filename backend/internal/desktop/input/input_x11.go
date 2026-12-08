@@ -177,4 +177,8 @@ func (in *x11Input) ReleaseAll() error {
 	return nil
 }
 
+// TextCommit X11 无法直接注入任意 Unicode 字符（XTest 需要 keycode↔keysym 映射，
+// 临时改映射有全局副作用）——中文输入走剪贴板粘贴路径，此处空实现
+func (in *x11Input) TextCommit(text string) error { return nil }
+
 func (in *x11Input) Close() { in.conn.Close() }

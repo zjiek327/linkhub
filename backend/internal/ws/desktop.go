@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -138,26 +139,54 @@ func (h *DesktopHandler) localBuiltin(w http.ResponseWriter, r *http.Request) {
 	// 下行：采集循环 → WS（E 方案：累计写出耗时，随 OnPerf 窗口一并打日志）
 	var perfWFrames int
 	var perfWTime time.Duration
+	var droppedFrames atomic.Uint64 // 拥塞丢帧计数（P2），随 perf 窗口归零上报
 	stream.OnPerf(func(s capture.PerfSample) {
 		var avgW time.Duration
 		if perfWFrames > 0 {
 			avgW = perfWTime / time.Duration(perfWFrames)
 		}
-		log.Printf("[perf] src=%s cap=%.1f diff=%.1f enc=%.1f ser=%.1f write=%.1f ms | dirty=%d payload=%.0fKB frames=%d",
+		log.Printf("[perf] src=%s cap=%.1f diff=%.1f enc=%.1f ser=%.1f write=%.1f ms | dirty=%d payload=%.0fKB frames=%d drop=%d",
 			s.Src,
 			s.AvgCapture.Seconds()*1000, s.AvgDiff.Seconds()*1000, s.AvgEncode.Seconds()*1000,
-			s.AvgSerialize.Seconds()*1000, avgW.Seconds()*1000, s.AvgDirty, float64(s.AvgPayloadBytes)/1024, s.Frames)
+			s.AvgSerialize.Seconds()*1000, avgW.Seconds()*1000, s.AvgDirty, float64(s.AvgPayloadBytes)/1024, s.Frames,
+			droppedFrames.Swap(0))
 		perfWFrames, perfWTime = 0, 0
 	})
-	go func() {
-		defer cancel()
-		if err := stream.Run(func(frame []byte) {
+	// 下行：采集循环 → 有界队列 → 写出协程 → WS（P2 拥塞感知）。
+	// WS 写阻塞时（网络/浏览器解码跟不上）帧在队列外直接丢弃而不排队——
+	// JPEG 脏块帧相互独立可丢，排队只会堆出秒级 bufferbloat（鼠标注视反馈
+	// 延迟的雪球根因）。丢帧后清空队列里已编码的过期增量帧并请求下一帧全量
+	// 重绘：浏览器 canvas 状态依赖每帧增量，丢一块不重绘会永久花屏
+	frameQ := make(chan []byte, 2)
+	go func() { // 写出协程：唯一触碰 c.Write(二进制) 的地方，顺序保真
+		for frame := range frameQ {
 			tw := time.Now()
 			werr := c.Write(ctx, websocket.MessageBinary, frame)
 			perfWFrames++
 			perfWTime += time.Since(tw)
 			if werr != nil {
+				cancel()
 				return
+			}
+		}
+	}()
+	go func() {
+		defer cancel()
+		defer close(frameQ)
+		if err := stream.Run(func(frame []byte) {
+			select {
+			case frameQ <- frame:
+			default:
+				droppedFrames.Add(1)
+				drain:
+				for {
+					select {
+					case <-frameQ: // 丢掉队列中已过期的增量帧
+					default:
+						break drain
+					}
+				}
+				stream.RequestFullRedraw()
 			}
 		}); err != nil {
 			log.Printf("[desktop-builtin] 采集循环退出: %v", err)
@@ -277,6 +306,12 @@ func (h *DesktopHandler) localBuiltin(w http.ResponseWriter, r *http.Request) {
 			// 一键释放：防前后端任何路径丢 keyup 导致按键卡按下态
 			log.Printf("[desktop] release all keys")
 			inj.ReleaseAll()
+		case "text_commit":
+			// 本机输入法直提交（P3）：浏览器 IME composition 结果整段注入，
+			// 绕过 keysym 逐键映射打不了中文的局限（KEYEVENTF_UNICODE）
+			if ev.Data != "" {
+				inj.TextCommit(ev.Data)
+			}
 		}
 	}
 }

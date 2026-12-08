@@ -39,20 +39,21 @@ var (
 )
 
 const (
-	inputMouse = 0
+	inputMouse    = 0
 	inputKeyboard = 1
 
-	mouseEventfMove      = 0x0001
-	mouseEventfLeftDown  = 0x0002
-	mouseEventfLeftUp    = 0x0004
-	mouseEventfRightDown = 0x0008
-	mouseEventfRightUp   = 0x0010
+	mouseEventfMove       = 0x0001
+	mouseEventfLeftDown   = 0x0002
+	mouseEventfLeftUp     = 0x0004
+	mouseEventfRightDown  = 0x0008
+	mouseEventfRightUp    = 0x0010
 	mouseEventfMiddleDown = 0x0020
-	mouseEventfMiddleUp  = 0x0040
-	mouseEventfWheel     = 0x0800
-	mouseEventfAbsolute  = 0x8000
+	mouseEventfMiddleUp   = 0x0040
+	mouseEventfWheel      = 0x0800
+	mouseEventfAbsolute   = 0x8000
 
-	keyEventfKeyUp = 0x0002
+	keyEventfKeyUp   = 0x0002
+	keyEventfUnicode = 0x0004
 )
 
 // SendInput 的 cbSize 必须传 sizeof(INPUT)。INPUT 是联合体，按最大的成员
@@ -161,6 +162,42 @@ func (w winInput) Key(keysym uint32, down bool) error {
 		return nil
 	}
 	return w.sendKey(vk, down)
+}
+
+// sendUnicode 注入一个 UTF-16 码元（KEYEVENTF_UNICODE：wv 走 wScan，
+// 目标按当前输入法语义解释为字符——CJK 逐字上屏的关键）
+func (w winInput) sendUnicode(u uint16, down bool) error {
+	var ki keyboardInput
+	ki.Type = inputKeyboard
+	ki.Ki.WScan = u
+	ki.Ki.Flags = keyEventfUnicode
+	if !down {
+		ki.Ki.Flags |= keyEventfKeyUp
+	}
+	n, _, err := pSendInput.Call(1, uintptr(unsafe.Pointer(&ki)), uintptr(sizeofINPUT))
+	if n != 1 {
+		logInputErr("SendInput unicode", err)
+	}
+	return nil
+}
+
+// TextCommit 本机输入法文本整段注入：逐 rune 转 UTF-16 码元（BMP 外拆代理对），
+// 每码元按下+抬起。无键位依赖，中文/日文/emoji 均可直达
+func (w winInput) TextCommit(text string) error {
+	for _, r := range text {
+		var units []uint16
+		if r > 0xFFFF { // 代理对（emoji 等）
+			r -= 0x10000
+			units = []uint16{uint16(0xD800 + (r >> 10)), uint16(0xDC00 + (r & 0x3FF))}
+		} else {
+			units = []uint16{uint16(r)}
+		}
+		for _, u := range units {
+			w.sendUnicode(u, true)
+			w.sendUnicode(u, false)
+		}
+	}
+	return nil
 }
 
 func (winInput) ReleaseAll() error {

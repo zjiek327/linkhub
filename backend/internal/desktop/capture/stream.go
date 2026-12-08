@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -68,7 +69,13 @@ type Stream struct {
 	// streak=1 及每 60 次触发，供上层做"采集持续失败"用户通知）
 	errHook func(streak int, onAlt bool, err error)
 	perfSink func(PerfSample)
+	// fullRedrawReq 外部请求下一帧全量重绘（上行拥塞丢帧后，浏览器 canvas
+	// 状态与增量帧脱节，必须全量刷新重建状态，否则丢块区域永久花屏）
+	fullRedrawReq atomic.Bool
 }
+
+// RequestFullRedraw 请求下一帧全量重绘（拥塞丢帧后调用；线程安全）
+func (st *Stream) RequestFullRedraw() { st.fullRedrawReq.Store(true) }
 
 // OnError 注册帧错误回调（nil 清除）
 func (st *Stream) OnError(h func(streak int, onAlt bool, err error)) { st.errHook = h }
@@ -177,6 +184,9 @@ func (st *Stream) Run(onFrame func([]byte)) error {
 				st.resizeBuf(st.scr)
 			}
 			continue
+		}
+		if st.fullRedrawReq.Swap(false) {
+			fullRedraw = true // 拥塞丢帧后的全量刷新请求
 		}
 		tc := time.Now()
 		frame, err := st.scr.Frame(st.buf)
