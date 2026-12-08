@@ -35,6 +35,7 @@ if not errorlevel 1 (
 if not exist "%EXEDIR%linkhub.env" (
     (
         echo # LinkHub 服务配置：每行 KEY=VALUE，# 为注释；改完执行 linkhub.exe service stop 再 start 生效
+        echo LINKHUB_CLUSTER_ENABLED=true
         echo LINKHUB_CLUSTER_TOKEN=请改成与39一致的令牌
         echo LINKHUB_CLUSTER_SEEDS=http://10.110.20.149:8000
         echo LINKHUB_DESKTOP_SCALE=0.5
