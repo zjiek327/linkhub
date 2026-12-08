@@ -14,3 +14,6 @@ logs/
 # Go 编译产物（勿提交，各机器自行 go build 或用 start 脚本自动编译）
 backend/linkhub
 backend/linkhub.exe
+backend/linkhub.env
+backend/linkhub-service.log
+backend/start.log

@@ -7,7 +7,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -22,6 +24,7 @@ import (
 	"linkhub/internal/monitor"
 	"linkhub/internal/session"
 	"linkhub/internal/store"
+	"linkhub/internal/winsvc"
 	"linkhub/internal/ws"
 )
 
@@ -59,6 +62,18 @@ func primaryLANAddr(port int) string {
 }
 
 func main() {
+	// Windows 服务子命令（service install/start/.../run）优先分发，非 service 调用立即返回
+	if winsvc.HandleCommand() {
+		return
+	}
+	// 服务模式 agent（P0）：服务经 CreateProcessAsUser 拉起的进程无控制台，
+	// 日志落盘 exe 同目录；LINKHUB_* 配置从同目录 linkhub.env 读（服务环境无用户变量）
+	for _, a := range os.Args[1:] {
+		if a == "-service-agent" {
+			bootstrapServiceAgent()
+			break
+		}
+	}
 	cfg := config.Load()
 	dbPath := filepath.Join(cfg.DataDir, "linkhub.db")
 	st, err := store.Open(dbPath)
@@ -250,4 +265,35 @@ func syncTemplates(st *store.Store) error {
 		log.Printf("内置模板同步完成，共 %d 个", count)
 	}
 	return err
+}
+
+// bootstrapServiceAgent 服务模式 agent 引导：日志重定向到 exe 同目录
+// linkhub-service.log，并加载同目录 linkhub.env（KEY=VALUE 每行一条，# 注释；
+// 已存在的环境变量优先不覆盖，方便临时用 set 覆盖调试）
+func bootstrapServiceAgent() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(exe)
+	if data, err := os.ReadFile(filepath.Join(dir, "linkhub.env")); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			k, v, ok := strings.Cut(line, "=")
+			if !ok {
+				continue
+			}
+			if k = strings.TrimSpace(k); k != "" && os.Getenv(k) == "" {
+				os.Setenv(k, strings.TrimSpace(v))
+			}
+		}
+	}
+	if f, err := os.OpenFile(filepath.Join(dir, "linkhub-service.log"),
+		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644); err == nil {
+		log.SetOutput(f)
+	}
+	log.Printf("[winsvc] agent 启动（服务模式，配置 %s）", filepath.Join(dir, "linkhub.env"))
 }

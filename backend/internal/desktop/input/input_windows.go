@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"linkhub/internal/desktop/windesk"
 )
 
 var lastInputErrLog time.Time
@@ -119,7 +121,9 @@ func (winInput) sendKey(vk uint16, down bool) error {
 }
 
 func (w winInput) MouseMove(x, y int) error {
-	// SetCursorPos：直接像素坐标，无 SendInput 绝对坐标的归一化歧义
+	// SetCursorPos：直接像素坐标，无 SendInput 绝对坐标的归一化歧义。
+	// 先附着输入桌面：锁屏（Winlogon）下不附着会被安全桌面静默拒绝
+	windesk.EnsureInputDesktop()
 	if r, _, err := pSetCursorPos.Call(uintptr(x), uintptr(y)); r == 0 {
 		logInputErr("SetCursorPos", err)
 	}
@@ -127,6 +131,7 @@ func (w winInput) MouseMove(x, y int) error {
 }
 
 func (w winInput) MouseButton(button int, down bool) error {
+	windesk.EnsureInputDesktop()
 	var flags uint32
 	switch button {
 	case 1:
@@ -161,6 +166,7 @@ func (w winInput) Key(keysym uint32, down bool) error {
 	if !ok {
 		return nil
 	}
+	windesk.EnsureInputDesktop()
 	return w.sendKey(vk, down)
 }
 
@@ -184,6 +190,7 @@ func (w winInput) sendUnicode(u uint16, down bool) error {
 // TextCommit 本机输入法文本整段注入：逐 rune 转 UTF-16 码元（BMP 外拆代理对），
 // 每码元按下+抬起。无键位依赖，中文/日文/emoji 均可直达
 func (w winInput) TextCommit(text string) error {
+	windesk.EnsureInputDesktop()
 	for _, r := range text {
 		var units []uint16
 		if r > 0xFFFF { // 代理对（emoji 等）

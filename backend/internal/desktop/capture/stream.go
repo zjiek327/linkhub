@@ -144,6 +144,9 @@ func (st *Stream) Scale() int { return st.step }
 // 帧错误一律跳过不断流：锁屏/安全桌面/分辨率切换都会让 BitBlt/Mag 瞬时失败，
 // 但解锁后采集自动恢复——会话必须活着撑过整个锁屏周期（远程解锁的前提）
 func (st *Stream) Run(onFrame func([]byte)) error {
+	// 锁 OS 线程：Windows 下采集线程需 SetThreadDesktop 附着输入桌面
+	// （锁屏=Winlogon），goroutine 迁移会让附着失效
+	runtime.LockOSThread()
 	tick := time.NewTicker(time.Second / time.Duration(st.fps))
 	defer tick.Stop()
 	fullRedraw := true

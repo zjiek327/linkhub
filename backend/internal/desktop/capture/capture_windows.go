@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"linkhub/internal/desktop/windesk"
 )
 
 var (
@@ -105,6 +107,9 @@ func (s *gdiScreen) Size() image.Point { return image.Pt(s.w, s.h) }
 func (s *gdiScreen) Frame(buf []byte) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 附着当前输入桌面：锁屏时输入桌面=Winlogon，不附着只能采到黑帧。
+	// 依赖调用方 runtime.LockOSThread（stream.Run 已锁）
+	windesk.EnsureInputDesktop()
 	// SRCCOPY|CAPTUREBLT：含分层窗口
 	_, _, err := pBitBlt.Call(s.memDC, 0, 0, uintptr(s.w), uintptr(s.h), s.dc, 0, 0,
 		uintptr(0x00CC0020|0x40000000))

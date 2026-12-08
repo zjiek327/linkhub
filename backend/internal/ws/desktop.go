@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -207,6 +208,9 @@ func (h *DesktopHandler) localBuiltin(w http.ResponseWriter, r *http.Request) {
 		inj = nil
 	}
 	log.Printf("[desktop] builtin 会话开始 injector=%v from=%s", inj != nil, r.RemoteAddr)
+	// 锁 OS 线程：Windows 输入注入依赖 SetThreadDesktop 附着输入桌面（锁屏=Winlogon），
+	// goroutine 迁移会让附着失效（windesk.EnsureInputDesktop 是 per-thread 的）
+	runtime.LockOSThread()
 
 	// 剪贴板同步：2s 轮询系统剪贴板，变化推给浏览器（文本帧 {"type":"clip","data":...}）
 	board, _ := clipboard.Open()
