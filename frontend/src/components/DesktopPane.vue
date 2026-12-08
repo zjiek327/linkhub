@@ -10,6 +10,9 @@
         <el-button size="small" title="注入全部按键抬起，解除按键卡死" @click="releaseAllKeys">释放按键</el-button>
         <template v-if="mode === 'builtin'">
           <el-button size="small" title="本地与远程剪贴板互传（对话框内 Ctrl+V 粘贴，兼容 http 非安全上下文）" @click="clipDlg = true">剪贴板</el-button>
+          <el-button size="small" :type="imeMode ? 'primary' : 'default'"
+                     title="开启后本机输入法打中文实时注入远程（IME 提交文本直达，绕过键位映射）；此模式下快捷键不转发，再点一次关闭"
+                     @click="toggleIme">中文输入</el-button>
         </template>
         <el-dropdown v-if="mode === 'builtin'" size="small" trigger="click" @command="sendCombo">
           <el-button size="small">快捷键 ▾</el-button>
@@ -61,6 +64,14 @@
               @contextmenu.prevent />
       <div v-if="noticeMsg && phase === 'online'" class="desk-notice">{{ noticeMsg }}</div>
       <div v-if="phase !== 'online'" class="builtin-overlay">{{ phaseText }}…</div>
+      <!-- 本机输入法直输条（P3）：聚焦期间 IME composition 文本实时注入远程 -->
+      <div v-if="imeMode && phase === 'online'" class="ime-bar">
+        <input ref="imeEl" class="ime-input" placeholder="在此用本机输入法打字，文本实时注入远程；Esc 退出"
+               @compositionstart="imeComposing = true"
+               @compositionend="onImeCommit"
+               @input="onImeInput"
+               @keydown.esc.prevent="toggleIme" />
+      </div>
     </div>
 
     <!-- 剪贴板同步对话框：本地→远程在框内 Ctrl+V 再发送；远程→本地显示+复制 -->
@@ -295,6 +306,33 @@ function sendInput(ev: Record<string, unknown>) {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(ev))
 }
 
+// ---------- 本机输入法直输（P3） ----------
+// 原理：隐藏输入条聚焦时，浏览器 IME composition 的提交结果以 text_commit
+// 整段发到服务端，用 KEYEVENTF_UNICODE 逐字注入——绕开 keysym 键位映射
+// 打不了中文的硬限制。composition 期间的拼音中间态不上送。
+const imeMode = ref(false)
+const imeEl = ref<HTMLInputElement>()
+let imeComposing = false
+function toggleIme() {
+  imeMode.value = !imeMode.value
+  nextTick(() => {
+    if (imeMode.value) imeEl.value?.focus()
+    else canvasEl.value?.focus()
+  })
+}
+function commitImeText(t: string) {
+  if (t) sendInput({ type: 'text_commit', data: t })
+  if (imeEl.value) imeEl.value.value = ''
+}
+function onImeInput(e: Event) {
+  if (imeComposing) return // composition 中间态（拼音），等 compositionend
+  commitImeText((e.target as HTMLInputElement).value)
+}
+function onImeCommit(e: CompositionEvent) {
+  imeComposing = false
+  commitImeText((e.target as HTMLInputElement).value)
+}
+
 // 画布坐标 → 屏幕坐标（canvas 可能被 CSS 缩放）
 function toScreen(e: MouseEvent): { x: number; y: number } {
   const c = canvasEl.value!
@@ -312,6 +350,8 @@ function onMouseMove(e: MouseEvent) {
 function onMouseButton(down: boolean, e: MouseEvent) {
   if (phase.value !== 'online') return
   canvasEl.value?.focus()
+  // IME 模式下点画面继续打字：焦点还给输入条（否则中文落到 keysym 路径）
+  if (imeMode.value) nextTick(() => imeEl.value?.focus())
   sendInput({ type: 'mouse_button', button: e.button + 1, down })
 }
 let wheelAcc = 0 // 滚轮像素累加器（见 onWheel）
@@ -530,6 +570,14 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.ime-bar {
+  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 5;
+}
+.ime-input {
+  width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit;
+  border-radius: 6px; border: 1px solid #409eff; outline: none;
+  background: rgba(0, 0, 0, 0.75); color: #fff;
+}
 .desk-pane { display: flex; flex-direction: column; height: 76vh; }
 .desk-toolbar { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; }
 .desk-screen {
