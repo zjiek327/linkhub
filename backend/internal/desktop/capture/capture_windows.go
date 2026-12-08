@@ -150,9 +150,12 @@ func open() (Screen, bool) {
 	if singleton != nil {
 		return singleton, true
 	}
-	// 优先 Magnification：能抓 GPU 合成内容（Chrome 硬件加速窗口等）；
-	// 不可用（老系统/精简版/远程会话）回退 GDI BitBlt
-	scr, ok := OpenMag()
+	// 优先 DXGI Desktop Duplication（<10ms，2K 屏）；不可用（老系统/驱动）
+	// 回退 Magnification（GPU 合成内容也能抓），最后 GDI BitBlt 兜底
+	scr, ok := OpenDXGI()
+	if !ok {
+		scr, ok = OpenMag()
+	}
 	if !ok {
 		scr, ok = OpenGDI()
 	}
@@ -164,16 +167,23 @@ func open() (Screen, bool) {
 	return scr, true
 }
 
-// alternateFor：Mag 连续帧错误（典型：锁屏切安全桌面后 Mag 窗口停止合成，
-// 每次 Frame 3s 超时）时回退 GDI——GDI 在安全桌面下通常能给出黑帧+光标，
-// 至少让远程鼠标可见可控。GDI 已在用（或非 Windows）返回 nil。
+// alternateFor 运行期 failover 链：DXGI→Mag→GDI。
+// DXGI 连续帧错误（典型：锁屏桌面切换后 ACCESS_LOST 重建失败）退 Mag；
+// Mag 连续帧错误（锁屏切安全桌面后 Mag 窗口停止合成，每次 Frame 3s 超时）退 GDI——
+// GDI 在安全桌面下通常能给出黑帧+光标，至少让远程鼠标可见可控。
 func alternateFor(s Screen) Screen {
-	if _, isMag := s.(*magScreen); !isMag {
-		return nil
+	switch s.(type) {
+	case *dxgiScreen:
+		if m, ok := OpenMag(); ok {
+			return m
+		}
+		if g, ok := OpenGDI(); ok {
+			return g
+		}
+	case *magScreen:
+		if g, ok := OpenGDI(); ok {
+			return g
+		}
 	}
-	g, ok := OpenGDI()
-	if !ok {
-		return nil
-	}
-	return g
+	return nil
 }
