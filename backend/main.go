@@ -260,7 +260,14 @@ func main() {
 }
 
 func syncTemplates(st *store.Store) error {
-	count, err := st.SyncBuiltinTemplates("templates_builtin")
+	dir := "templates_builtin"
+	if _, err := os.Stat(dir); err != nil {
+		// 服务模式 agent 的 cwd 在 System32：退回 exe 同目录找
+		if exe, e := os.Executable(); e == nil {
+			dir = filepath.Join(filepath.Dir(exe), "templates_builtin")
+		}
+	}
+	count, err := st.SyncBuiltinTemplates(dir)
 	if err == nil {
 		log.Printf("内置模板同步完成，共 %d 个", count)
 	}

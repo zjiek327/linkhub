@@ -18,7 +18,9 @@ import (
 // 表现为会话飘忽、间歇失控（schtasks /End 杀掉一个才恢复）。
 // 设独占后第二个实例绑定直接失败，杜绝双实例：
 // 报错信息里带上清理指引（taskkill / schtasks /End）
-const soExclusiveAddrUse = 0xFFFB // winsock SO_EXCLUSIVEADDRUSE
+// 值 = ~SO_REUSEADDR(0x0004) = 0xFFFFFFFB，即 int32 的 -5；
+// 写 0xFFFB 会得到未知选项 → WSAENOPROTOOPT(10042)，监听直接失败
+const soExclusiveAddrUse = -5 // winsock SO_EXCLUSIVEADDRUSE
 
 func serveHTTP(addr string, h http.Handler) error {
 	lc := net.ListenConfig{
